@@ -58,3 +58,8 @@ class UnaryOp(Node):
         super().__init__(op.line, op.col)
         self.op = op
         self.operand = operand
+
+class Print(Node):
+    def __init__(self, expr: Node,  line: int, col: int):
+        super().__init__(line, col)
+        self.expr = expr

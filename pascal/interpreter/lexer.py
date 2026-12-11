@@ -45,6 +45,10 @@ class Lexer:
             return Token(TokenType.BEGIN, val, line, col)
         if upper_val == "END":
             return Token(TokenType.END, val, line, col)
+        if upper_val == "PRINT":
+            return Token(TokenType.PRINT, val, line, col)
+        if upper_val == "MOD":
+            return Token(TokenType.MOD, val, line, col)
         return Token(TokenType.ID, val, line, col)
 
     def _read_number(self, line: int, col: int) -> Token:

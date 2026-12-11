@@ -1,11 +1,13 @@
 from .token import TokenType
 from .lexer import Lexer
 from .errors import SyntaxError_
-from .nodes import Assign, BinOp, Compound, Node, NoOp, Num, Program, UnaryOp, Var
+from .nodes import Assign, BinOp, Compound, Node, NoOp, Num, Program, UnaryOp, Var, Print
 
 TOKEN_DISPLAY = {
     TokenType.BEGIN: "'BEGIN'",
     TokenType.END: "'END'",
+    TokenType.PRINT: "'PRINT'",
+    TokenType.MOD: "'MOD'",
     TokenType.ID: "identifier",
     TokenType.NUMBER: "number",
     TokenType.OPERATOR: "operator",
@@ -52,7 +54,7 @@ class Parser:
         begin_token = self.current_token
         self._eat(TokenType.BEGIN)
         nodes = self.statement_list()
-        if self.current_token.type in (TokenType.ID, TokenType.BEGIN):
+        if self.current_token.type in (TokenType.ID, TokenType.BEGIN, TokenType.PRINT):
             raise SyntaxError_(
                 self.filename,
                 self.current_token.line,
@@ -75,7 +77,15 @@ class Parser:
             return self.complex_statement()
         if self.current_token.type == TokenType.ID:
             return self.assignment()
+        if self.current_token.type == TokenType.PRINT:
+            return self.print_statement()
         return self.empty()
+
+    def print_statement(self) -> Print:
+        token = self.current_token
+        self._eat(TokenType.PRINT)
+        expr_node = self.expr()
+        return Print(expr_node, token.line, token.col)
 
     def assignment(self) -> Assign:
         left = self.variable()
@@ -107,10 +117,11 @@ class Parser:
         node = self.factor()
         while (
             self.current_token.type == TokenType.OPERATOR
-            and self.current_token.value in ("*", "/")
+            and self.current_token.value in ("*", "/") or 
+            self.current_token.type == TokenType.MOD
         ):
             op = self.current_token
-            self._eat(TokenType.OPERATOR)
+            self._eat(op.type)
             node = BinOp(node, op, self.factor())
         return node
 

@@ -1,7 +1,8 @@
 from .lexer import Lexer
 from .parser import Parser
 from .errors import RuntimeError_
-from .nodes import Assign, BinOp, Compound, Node, NoOp, Num, Program, UnaryOp, Var
+from .nodes import Assign, BinOp, Compound, Node, NoOp, Num, Program, UnaryOp, Var, Print
+from .token import TokenType
 
 
 class Interpreter:
@@ -25,6 +26,10 @@ class Interpreter:
 
     def visit_NoOp(self, node: NoOp):
         pass
+
+    def visit_Print(self, node: Print):
+        val = self.visit(node.expr)
+        print(val)
 
     def visit_Assign(self, node: Assign):
         var_name = node.left.value
@@ -71,6 +76,12 @@ class Interpreter:
                     self.filename, node.op.line, node.op.col, "division by zero"
                 )
             return left / right
+        if node.op.type == TokenType.MOD:
+            if right == 0:
+                raise RuntimeError_(
+                    self.filename, node.op.line, node.op.col, "division by zero"
+                )
+            return left % right
 
     def interpret(self, source: str) -> dict:
         lexer = Lexer(source, self.filename)
