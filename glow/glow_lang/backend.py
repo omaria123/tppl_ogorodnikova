@@ -100,7 +100,7 @@ class DeviceTransport(ABC):
 
 class PosixSerialTransport(DeviceTransport):
 
-    def __init__(self, port: str, timeout: float = 1.0):
+    def __init__(self, port: str, timeout: float = 2.5):
         self.port = port
         self.timeout = timeout
         self.fd = None
@@ -130,6 +130,10 @@ class PosixSerialTransport(DeviceTransport):
             if tty is not None:
                 try:
                     tty.setraw(self.fd)
+                    attrs = termios.tcgetattr(self.fd)
+                    attrs[4] = termios.B115200
+                    attrs[5] = termios.B115200
+                    termios.tcsetattr(self.fd, termios.TCSANOW, attrs)
                 except termios.error:
                     pass
         except OSError as e:
@@ -176,6 +180,7 @@ class DeviceBackend(ExecutionBackend):
     def _dispatch(self, leds: list):
         frame = self.build_frame(leds)
         self.frames_sent.append(frame)
+        
         resp = self.transport.send_frame(frame)
         self.responses.append(resp)
         if self.verbose:
