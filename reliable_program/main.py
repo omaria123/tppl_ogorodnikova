@@ -6,6 +6,7 @@ import struct
 import sys
 import threading
 import time
+import math
 
 HOST = "84.237.21.36"
 SECRET_KEY = b"isu_pt"
@@ -40,7 +41,7 @@ def close_socket(sock):
             pass
 
 
-def recv_packet(sock: socket.socket, size: int, initial_timeout: float = 1.5) -> bytes:
+def recv_packet(sock: socket.socket, size: int, initial_timeout: float = 5.0) -> bytes:
     buf = bytearray()
     sock.settimeout(initial_timeout)
     while len(buf) < size:
@@ -52,7 +53,7 @@ def recv_packet(sock: socket.socket, size: int, initial_timeout: float = 1.5) ->
             break
         buf.extend(chunk)
         if len(buf) < size:
-            sock.settimeout(0.2)
+            sock.settimeout(0.4)
     return bytes(buf)
 
 
@@ -60,13 +61,27 @@ def is_valid_packet(packet: bytes, expected_size: int) -> bool:
     return len(packet) == expected_size and sum(packet[:-1]) % 256 == packet[-1]
 
 
-def connect_and_auth(host: str, port: int, timeout: float = 2.0) -> socket.socket:
+def is_valid_handshake(response: bytes) -> bool:
+    if len(response) != len(EXPECTED_HANDSHAKE):
+        return False
+    return sum(a == b for a, b in zip(response, EXPECTED_HANDSHAKE)) >= 4
+
+
+def is_sane_record(server_name: str, record: tuple) -> bool:
+    if server_name == "server1":
+        _, temp, press = record
+        return math.isfinite(temp) and (-100.0 <= temp <= 200.0) and press > 0
+    _, x, y, z = record
+    return all(-1000 <= v <= 1000 for v in (x, y, z))
+
+
+def connect_and_auth(host: str, port: int, timeout: float = 5.0) -> socket.socket:
     sock = socket.create_connection((host, port), timeout=timeout)
     try:
         sock.settimeout(timeout)
         sock.sendall(SECRET_KEY)
         response = recv_packet(sock, len(EXPECTED_HANDSHAKE), initial_timeout=timeout)
-        if response != EXPECTED_HANDSHAKE:
+        if not is_valid_handshake(response):
             raise ConnectionError(f"Unexpected handshake response: {response!r}")
         return sock
     except Exception:
@@ -74,11 +89,13 @@ def connect_and_auth(host: str, port: int, timeout: float = 2.0) -> socket.socke
         raise
 
 
-def collector_worker(server_name: str, cfg: dict, deadline: float,
-    stop_event: threading.Event, data_queue: queue.Queue, stats: dict, stats_lock: threading.Lock):
+def collector_worker(server_name: str, cfg: dict, deadline: float, stop_event: threading.Event, 
+    data_queue: queue.Queue, stats: dict, stats_lock: threading.Lock):
+
     received = 0
     valid = 0
     sock = None
+    bad_streak = 0
     size = cfg["packet_size"]
 
     try:
@@ -87,11 +104,12 @@ def collector_worker(server_name: str, cfg: dict, deadline: float,
             if remaining <= 0:
                 break
 
-            timeout = min(1.5, max(0.2, remaining))
+            timeout = min(5.0, max(0.3, remaining))
 
             if sock is None:
                 try:
                     sock = connect_and_auth(cfg["host"], cfg["port"], timeout=timeout)
+                    bad_streak = 0
                 except OSError:
                     stop_event.wait(0.2)
                     continue
@@ -110,21 +128,29 @@ def collector_worker(server_name: str, cfg: dict, deadline: float,
                 sock = None
                 continue
 
-            received += 1
-
-            if is_valid_packet(packet, size):
-                valid += 1
-                record = struct.unpack(cfg["fmt"], packet[:-1])
-                data_queue.put((server_name, record))
+            if len(packet) % size == 0:
+                got_valid = False
+                for offset in range(0, len(packet), size):
+                    sub = packet[offset : offset + size]
+                    received += 1
+                    if is_valid_packet(sub, size):
+                        valid += 1
+                        got_valid = True
+                        record = struct.unpack(cfg["fmt"], sub[:-1])
+                        if is_sane_record(server_name, record):
+                            data_queue.put((server_name, record))
+                if not got_valid:
+                    close_socket(sock)
+                    sock = None
             else:
+                received += 1
                 close_socket(sock)
                 sock = None
-    finally:                                    
+    finally:
         close_socket(sock)
         with stats_lock:
             stats[server_name]["received"] += received
             stats[server_name]["valid"] += valid
-
 
 def writer_worker(data_queue: queue.Queue, servers_cfg: dict, stats: dict):
     seen = {name: set() for name in servers_cfg}
